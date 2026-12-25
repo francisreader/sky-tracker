@@ -81,7 +81,7 @@ a{color:var(--sel)}
 </section>
 
 <section class="sheet" id="set">
-  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.5</small></h2><button id="sClose">Done</button></div>
+  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.6</small></h2><button id="sClose">Done</button></div>
   <label for="sRad">Search radius: <span id="vRad"></span> nm</label>
   <input type="range" id="sRad" min="5" max="60" step="5">
   <label for="sFov">Camera field of view (long side): <span id="vFov"></span>°</label>
@@ -119,7 +119,7 @@ a{color:var(--sel)}
   <p>Point your phone at the sky and every aircraft in view gets a label with its live ADS-B data. Tap a label for the full details.</p>
   <p>It needs your camera, your location and the motion sensors. Use it outdoors, away from cars and metal, and move the phone in a figure 8 first so the compass settles.</p>
   <button class="pri" id="bGo">Start</button>
-  <small>Version 1.5</small>
+  <small>Version 1.6</small>
   <small id="sNote"></small>
 </div>
 
@@ -278,19 +278,28 @@ function describe(e){
   if(e instanceof SyntaxError)return'bad JSON';
   return'blocked or unreachable ('+(e.message||e.name)+')';
 }
-async function probe(s){ // full check of one source: normal request, then a no-cors request to tell CORS from network
-  const url=srcUrl(s),t0=performance.now();
-  let h={};if(s.sky){try{h=await osHeaders()}catch(e){return e.message}}
+async function probe(s){ // full check of one source, step by step
+  const url=srcUrl(s),t0=performance.now(),snip=async r=>{try{const t=(await r.text()).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();return t?' — says: "'+t.slice(0,140)+'"':''}catch(e){return''}};
+  let h={},pre='';
+  if(s.sky&&S.osId&&S.osSec){
+    pre='Step 1 sign-in: ';
+    try{const r=await fetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}),signal:AbortSignal.timeout(9000)});
+      if(!r.ok)return pre+'refused, HTTP '+r.status+(await snip(r));
+      const j=await r.json();if(!j.access_token)return pre+'no token in reply';
+      osTok=j.access_token;osExp=Date.now()+((j.expires_in||1800)-120)*1000;h={Authorization:'Bearer '+osTok};pre='Step 1 sign-in: OK. Step 2 data: ';
+    }catch(e){return pre+'blocked or unreachable from a web page ('+(e.message||e.name)+')'}
+  }else if(s.sky)pre='Anonymous (no account entered): ';
   try{const r=await fetch(url,{cache:'no-store',headers:h,signal:AbortSignal.timeout(9000)});
-    const ms=Math.round(performance.now()-t0);let n='';
-    if(r.ok){try{const j=await r.json();n=', '+(s.sky?(j.states||[]).length:(j.ac||j.aircraft||[]).length)+' aircraft'}catch(e){n=', not JSON'}}
-    const rem=r.headers.get('X-Rate-Limit-Remaining');
-    return(r.ok?'Works':'HTTP '+r.status)+(s.sky&&h.Authorization?' (signed in)':s.sky?' (anonymous)':'')+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
+    const ms=Math.round(performance.now()-t0),rem=r.headers.get('X-Rate-Limit-Remaining');
+    if(!r.ok)return pre+'HTTP '+r.status+(rem?', '+rem+' credits left':'')+(await snip(r));
+    let n='';try{const j=await r.json();n=', '+(s.sky?(j.states||[]).length:(j.ac||j.aircraft||[]).length)+' aircraft'}catch(e){n=', not JSON'}
+    return pre+'Works'+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
   }catch(e){
-    if(e.name==='TimeoutError'||e.name==='AbortError')return'Timed out after 9 s';
+    if(e.name==='TimeoutError'||e.name==='AbortError')return pre+'Timed out after 9 s';
     try{await fetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(9000)});
-      return'CORS block: the server answered, but it does not allow web pages to read it';
-    }catch(e2){return'Network failure: no answer at all ('+(e2.message||e2.name)+')'}
+      return pre+'CORS block: the server answered, but it does not allow web pages to read it';
+    }catch(e2){return pre+'Network failure: no answer at all ('+(e2.message||e2.name)+')'}
   }
 }
 
