@@ -81,7 +81,7 @@ a{color:var(--sel)}
 </section>
 
 <section class="sheet" id="set">
-  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.4</small></h2><button id="sClose">Done</button></div>
+  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.5</small></h2><button id="sClose">Done</button></div>
   <label for="sRad">Search radius: <span id="vRad"></span> nm</label>
   <input type="range" id="sRad" min="5" max="60" step="5">
   <label for="sFov">Camera field of view (long side): <span id="vFov"></span>°</label>
@@ -95,6 +95,9 @@ a{color:var(--sel)}
   <div id="cWrap" class="hide"><label for="sUrl">URL with {lat} {lon} {r}, returning readsb JSON with an "ac" or "aircraft" list</label><input type="text" id="sUrl" placeholder="https://sky-relay.NAME.workers.dev/point/{lat}/{lon}/{r}" autocomplete="off" spellcheck="false"></div>
   <label for="sSen">Orientation sensor</label>
   <select id="sSen"><option value="auto">Automatic</option><option value="event">Device orientation events</option><option value="sensor">Absolute orientation sensor</option></select>
+  <label>OpenSky account (optional, stays on this phone)</label>
+  <input type="text" id="sOsId" placeholder="Client ID" autocomplete="off" spellcheck="false">
+  <input type="password" id="sOsSec" placeholder="Client secret" autocomplete="off" style="margin-top:6px;width:100%;min-height:44px;font-size:16px;background:rgba(255,255,255,.1);border:1px solid var(--line);border-radius:10px;padding:0 10px;color:inherit">
   <label>Data check</label>
   <button id="sTest">Test each data source</button>
   <div id="sDiag" style="margin-top:8px;font-size:14px"></div>
@@ -116,7 +119,7 @@ a{color:var(--sel)}
   <p>Point your phone at the sky and every aircraft in view gets a label with its live ADS-B data. Tap a label for the full details.</p>
   <p>It needs your camera, your location and the motion sensors. Use it outdoors, away from cars and metal, and move the phone in a figure 8 first so the compass settles.</p>
   <button class="pri" id="bGo">Start</button>
-  <small>Version 1.4</small>
+  <small>Version 1.5</small>
   <small id="sNote"></small>
 </div>
 
@@ -127,7 +130,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // ---------- settings ----------
-const DEF={rad:25,fov:66,ho:0,po:0,src:'auto',url:'',sen:'auto',gnd:false,demo:false};
+const DEF={rad:25,fov:66,ho:0,po:0,src:'auto',url:'',sen:'auto',gnd:false,demo:false,osId:'',osSec:''};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('skytrk')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('skytrk',JSON.stringify(S))}catch(e){}};
@@ -226,6 +229,18 @@ function srcUrl(s){
   return s.u.replace('{lat}',f2(lat)).replace('{lon}',f2(lon)).replace('{r}',String(S.rad|0))
     .replace('{la0}',f2(lat-dLa)).replace('{la1}',f2(lat+dLa)).replace('{lo0}',f2(lon-dLo)).replace('{lo1}',f2(lon+dLo));
 }
+let osTok=null,osExp=0;
+async function osHeaders(){ // OpenSky account (OAuth2 client credentials); stored only in this browser
+  if(!S.osId||!S.osSec)return{};
+  if(osTok&&Date.now()<osExp)return{Authorization:'Bearer '+osTok};
+  let r;
+  try{r=await fetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}),signal:AbortSignal.timeout(9000)})}
+  catch(e){const x=new Error('OpenSky sign-in blocked or unreachable ('+(e.message||e.name)+')');x.login=1;throw x}
+  if(!r.ok){const x=new Error('OpenSky sign-in refused, HTTP '+r.status+' (check the client ID and secret)');x.login=1;throw x}
+  const j=await r.json();osTok=j.access_token;osExp=Date.now()+((j.expires_in||1800)-120)*1000;
+  return{Authorization:'Bearer '+osTok};
+}
 async function fetchOnce(){
   if(!st.me)return;
   const list=srcList();if(!list.length){st.err='Add your own URL in settings';return}
@@ -233,7 +248,7 @@ async function fetchOnce(){
   const url=srcUrl(s);
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);
   try{
-    const r=await fetch(url,{signal:ctl.signal,cache:'no-store'});
+    const r=await fetch(url,{signal:ctl.signal,cache:'no-store',headers:s.sky?await osHeaders():{}});
     if(!r.ok){const e=new Error('HTTP '+r.status);e.http=r.status;e.retry=r.headers.get('X-Rate-Limit-Retry-After-Seconds');throw e}
     st.diag[s.n]='OK '+r.status;
     const j=await r.json(),now=Date.now(),list2=s.sky?fromSky(j):(j.ac||j.aircraft||[]),seen=new Set();
@@ -258,17 +273,19 @@ async function fetchOnce(){
 async function fetchLoop(){clearTimeout(timer);await fetchOnce();const n=srcList().length;timer=setTimeout(fetchLoop,fails?(fails%n?500:30000):st.sky?15000:5000)}
 function describe(e){
   if(e.name==='AbortError')return'timed out';
-  if(e.http)return'HTTP '+e.http+(e.http===429?' (out of credits'+(e.retry?', retry in '+e.retry+' s':'')+')':'');
+  if(e.login)return e.message;
+  if(e.http)return'HTTP '+e.http+(e.http===403?' (refused)':'')+(e.http===429?' (out of credits'+(e.retry?', retry in '+e.retry+' s':'')+')':'');
   if(e instanceof SyntaxError)return'bad JSON';
   return'blocked or unreachable ('+(e.message||e.name)+')';
 }
 async function probe(s){ // full check of one source: normal request, then a no-cors request to tell CORS from network
   const url=srcUrl(s),t0=performance.now();
-  try{const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(9000)});
+  let h={};if(s.sky){try{h=await osHeaders()}catch(e){return e.message}}
+  try{const r=await fetch(url,{cache:'no-store',headers:h,signal:AbortSignal.timeout(9000)});
     const ms=Math.round(performance.now()-t0);let n='';
     if(r.ok){try{const j=await r.json();n=', '+(s.sky?(j.states||[]).length:(j.ac||j.aircraft||[]).length)+' aircraft'}catch(e){n=', not JSON'}}
     const rem=r.headers.get('X-Rate-Limit-Remaining');
-    return(r.ok?'Works':'HTTP '+r.status)+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
+    return(r.ok?'Works':'HTTP '+r.status)+(s.sky&&h.Authorization?' (signed in)':s.sky?' (anonymous)':'')+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
   }catch(e){
     if(e.name==='TimeoutError'||e.name==='AbortError')return'Timed out after 9 s';
     try{await fetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(9000)});
@@ -432,7 +449,7 @@ function syncSet(){
   $('sRad').value=S.rad;$('vRad').textContent=S.rad;$('sFov').value=S.fov;$('vFov').textContent=S.fov;
   $('vHo').textContent=(S.ho>0?'+':'')+S.ho;$('vPo').textContent=(S.po>0?'+':'')+S.po;
   $('sSrc').value=S.src;$('sUrl').value=S.url;$('cWrap').classList.toggle('hide',S.src!=='custom');
-  $('sSen').value=S.sen;$('sGnd').checked=S.gnd;$('sDemo').checked=S.demo;
+  $('sSen').value=S.sen;$('sOsId').value=S.osId;$('sOsSec').value=S.osSec;$('sGnd').checked=S.gnd;$('sDemo').checked=S.demo;
 }
 $('bSet').onclick=()=>{$('det').classList.remove('open');$('set').classList.toggle('open')};
 $('sClose').onclick=()=>$('set').classList.remove('open');
@@ -445,6 +462,8 @@ $('sReset').onclick=()=>{S.ho=0;S.po=0;save();syncSet()};
 $('sSrc').onchange=e=>{S.src=e.target.value;srcIdx=0;save();syncSet();st.ac.clear();fetchLoop()};
 $('sUrl').onchange=e=>{S.url=e.target.value.trim();save();st.ac.clear();fetchLoop()};
 $('sSen').onchange=e=>{S.sen=e.target.value;save();startOri()};
+$('sOsId').onchange=e=>{S.osId=e.target.value.trim();osTok=null;save()};
+$('sOsSec').onchange=e=>{S.osSec=e.target.value.trim();osTok=null;save()};
 $('sGnd').onchange=e=>{S.gnd=e.target.checked;save()};
 $('sDemo').onchange=e=>{S.demo=e.target.checked;save()};
 $('sTest').onclick=async()=>{
