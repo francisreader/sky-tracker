@@ -81,7 +81,7 @@ a{color:var(--sel)}
 </section>
 
 <section class="sheet" id="set">
-  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.6</small></h2><button id="sClose">Done</button></div>
+  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.7</small></h2><button id="sClose">Done</button></div>
   <label for="sRad">Search radius: <span id="vRad"></span> nm</label>
   <input type="range" id="sRad" min="5" max="60" step="5">
   <label for="sFov">Camera field of view (long side): <span id="vFov"></span>°</label>
@@ -91,7 +91,7 @@ a{color:var(--sel)}
   <label>Tilt correction: <span id="vPo"></span>°</label>
   <div class="row"><button data-po="-1">−1</button><button data-po="1">+1</button><button id="sReset">Reset corrections</button></div>
   <label for="sSrc">Data source</label>
-  <select id="sSrc"><option value="auto">Automatic (tries each in turn)</option><option value="lol">adsb.lol</option><option value="live">airplanes.live</option><option value="sky">OpenSky</option><option value="proxy">Phone proxy (Termux)</option><option value="custom">My own URL</option></select>
+  <select id="sSrc"><option value="auto">Automatic (tries each in turn)</option><option value="lol">adsb.lol</option><option value="sky">OpenSky</option><option value="proxy">Phone proxy (Termux)</option><option value="custom">My own URL</option></select>
   <div id="cWrap" class="hide"><label for="sUrl">URL with {lat} {lon} {r}, returning readsb JSON with an "ac" or "aircraft" list</label><input type="text" id="sUrl" placeholder="https://sky-relay.NAME.workers.dev/point/{lat}/{lon}/{r}" autocomplete="off" spellcheck="false"></div>
   <label for="sSen">Orientation sensor</label>
   <select id="sSen"><option value="auto">Automatic</option><option value="event">Device orientation events</option><option value="sensor">Absolute orientation sensor</option></select>
@@ -119,7 +119,7 @@ a{color:var(--sel)}
   <p>Point your phone at the sky and every aircraft in view gets a label with its live ADS-B data. Tap a label for the full details.</p>
   <p>It needs your camera, your location and the motion sensors. Use it outdoors, away from cars and metal, and move the phone in a figure 8 first so the compass settles.</p>
   <button class="pri" id="bGo">Start</button>
-  <small>Version 1.6</small>
+  <small>Version 1.7</small>
   <small id="sNote"></small>
 </div>
 
@@ -212,12 +212,11 @@ function startGeo(){
 const SRC={
   proxy:{n:'local proxy',u:'/api/point/{lat}/{lon}/{r}'},
   lol:{n:'adsb.lol',u:'https://api.adsb.lol/v2/point/{lat}/{lon}/{r}'},
-  live:{n:'airplanes.live',u:'https://api.airplanes.live/v2/point/{lat}/{lon}/{r}'},
   sky:{n:'OpenSky',sky:true,u:'https://opensky-network.org/api/states/all?lamin={la0}&lomin={lo0}&lamax={la1}&lomax={lo1}'}};
 const onProxy=/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
 let srcIdx=0,timer=null,fails=0;
 function srcList(){if(S.src==='custom')return S.url?[{n:'your URL',u:S.url}]:[];
-  if(S.src==='auto')return onProxy?[SRC.proxy,SRC.lol,SRC.live,SRC.sky]:[SRC.lol,SRC.live,SRC.sky];return[SRC[S.src]]}
+  if(S.src==='auto')return onProxy&&!NATIVE?[SRC.proxy,SRC.lol,SRC.sky]:[SRC.lol,SRC.sky];return[SRC[S.src]||SRC.lol]}
 function fromSky(j){ // OpenSky state vectors -> readsb-style records
   return(j.states||[]).map(v=>({hex:v[0],flight:v[1],lon:v[5],lat:v[6],
     alt_baro:v[8]?'ground':v[7]==null?null:v[7]/FT,alt_geom:v[13]==null?undefined:v[13]/FT,
@@ -234,13 +233,27 @@ async function osHeaders(){ // OpenSky account (OAuth2 client credentials); stor
   if(!S.osId||!S.osSec)return{};
   if(osTok&&Date.now()<osExp)return{Authorization:'Bearer '+osTok};
   let r;
-  try{r=await fetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}),signal:AbortSignal.timeout(9000)})}
+  try{r=await netFetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}).toString(),signal:AbortSignal.timeout(9000)})}
   catch(e){const x=new Error('OpenSky sign-in blocked or unreachable ('+(e.message||e.name)+')');x.login=1;throw x}
   if(!r.ok){const x=new Error('OpenSky sign-in refused, HTTP '+r.status+' (check the client ID and secret)');x.login=1;throw x}
   const j=await r.json();osTok=j.access_token;osExp=Date.now()+((j.expires_in||1800)-120)*1000;
   return{Authorization:'Bearer '+osTok};
 }
+// In the Android app, data requests go through native code (no CORS); in a browser, plain fetch.
+const NATIVE=typeof window.SkyNative==='object'&&window.SkyNative!==null;
+const pend=new Map();let reqN=0;
+window.__skyResp=(id,status,hdrs,body,err)=>{const p=pend.get(id);if(!p)return;pend.delete(id);
+  if(err){const e=new TypeError(err);p.rej(e);return}
+  const h={};try{for(const[k,v]of Object.entries(JSON.parse(hdrs||'{}')))h[k.toLowerCase()]=v}catch(e){}
+  p.res({ok:status>=200&&status<300,status,headers:{get:k=>h[k.toLowerCase()]??null},text:async()=>body,json:async()=>JSON.parse(body)})};
+function netFetch(url,o={}){
+  if(!NATIVE)return fetch(url,o);
+  if(o.mode==='no-cors')return Promise.resolve({ok:true,status:0,headers:{get:()=>null}});
+  return new Promise((res,rej)=>{const id=++reqN;pend.set(id,{res,rej});
+    const t=setTimeout(()=>{if(pend.has(id)){pend.delete(id);const e=new Error('timed out');e.name='AbortError';rej(e)}},10000);
+    const done=f=>v=>{clearTimeout(t);f(v)};pend.set(id,{res:done(res),rej:done(rej)});
+    SkyNative.request(id,url,o.method||'GET',JSON.stringify(o.headers||{}),o.body?String(o.body):'')})}
 async function fetchOnce(){
   if(!st.me)return;
   const list=srcList();if(!list.length){st.err='Add your own URL in settings';return}
@@ -248,7 +261,7 @@ async function fetchOnce(){
   const url=srcUrl(s);
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);
   try{
-    const r=await fetch(url,{signal:ctl.signal,cache:'no-store',headers:s.sky?await osHeaders():{}});
+    const r=await netFetch(url,{signal:ctl.signal,cache:'no-store',headers:s.sky?await osHeaders():{}});
     if(!r.ok){const e=new Error('HTTP '+r.status);e.http=r.status;e.retry=r.headers.get('X-Rate-Limit-Retry-After-Seconds');throw e}
     st.diag[s.n]='OK '+r.status;
     const j=await r.json(),now=Date.now(),list2=s.sky?fromSky(j):(j.ac||j.aircraft||[]),seen=new Set();
@@ -283,21 +296,22 @@ async function probe(s){ // full check of one source, step by step
   let h={},pre='';
   if(s.sky&&S.osId&&S.osSec){
     pre='Step 1 sign-in: ';
-    try{const r=await fetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}),signal:AbortSignal.timeout(9000)});
+    try{const r=await netFetch('https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({grant_type:'client_credentials',client_id:S.osId,client_secret:S.osSec}).toString(),signal:AbortSignal.timeout(9000)});
       if(!r.ok)return pre+'refused, HTTP '+r.status+(await snip(r));
       const j=await r.json();if(!j.access_token)return pre+'no token in reply';
       osTok=j.access_token;osExp=Date.now()+((j.expires_in||1800)-120)*1000;h={Authorization:'Bearer '+osTok};pre='Step 1 sign-in: OK. Step 2 data: ';
     }catch(e){return pre+'blocked or unreachable from a web page ('+(e.message||e.name)+')'}
   }else if(s.sky)pre='Anonymous (no account entered): ';
-  try{const r=await fetch(url,{cache:'no-store',headers:h,signal:AbortSignal.timeout(9000)});
+  try{const r=await netFetch(url,{cache:'no-store',headers:h,signal:AbortSignal.timeout(9000)});
     const ms=Math.round(performance.now()-t0),rem=r.headers.get('X-Rate-Limit-Remaining');
     if(!r.ok)return pre+'HTTP '+r.status+(rem?', '+rem+' credits left':'')+(await snip(r));
     let n='';try{const j=await r.json();n=', '+(s.sky?(j.states||[]).length:(j.ac||j.aircraft||[]).length)+' aircraft'}catch(e){n=', not JSON'}
     return pre+'Works'+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
   }catch(e){
     if(e.name==='TimeoutError'||e.name==='AbortError')return pre+'Timed out after 9 s';
-    try{await fetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(9000)});
+    if(NATIVE)return pre+'Network failure ('+(e.message||e.name)+')';
+    try{await netFetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(9000)});
       return pre+'CORS block: the server answered, but it does not allow web pages to read it';
     }catch(e2){return pre+'Network failure: no answer at all ('+(e2.message||e2.name)+')'}
   }
@@ -478,7 +492,7 @@ $('sDemo').onchange=e=>{S.demo=e.target.checked;save()};
 $('sTest').onclick=async()=>{
   const out=$('sDiag');
   if(!st.me){out.textContent='Waiting for your location first.';return}
-  const all=[SRC.lol,SRC.live,SRC.sky].concat(onProxy?[SRC.proxy]:[]).concat(S.url?[{n:'My own URL',u:S.url}]:[]);
+  const all=[SRC.lol,SRC.sky].concat(onProxy?[SRC.proxy]:[]).concat(S.url?[{n:'My own URL',u:S.url}]:[]);
   out.innerHTML=all.map((x,i)=>`<div id="dg${i}"><b>${esc(x.n)}</b>: testing…</div>`).join('');
   for(const [i,x] of all.entries()){const r=await probe(x);$('dg'+i).innerHTML=`<b>${esc(x.n)}</b>: ${esc(r)}`}
 };

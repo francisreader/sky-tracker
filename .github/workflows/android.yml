@@ -1,0 +1,36 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['index.html', 'android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Copy the page into the app
+        run: mkdir -p android/app/src/main/assets && cp index.html android/app/src/main/assets/index.html
+      - name: Build debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+      - name: Publish APK as the "app-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk sky-tracker.apk
+          gh release delete app-latest --yes --cleanup-tag || true
+          gh release create app-latest sky-tracker.apk --title "Sky tracker Android app (latest build)" \
+            --notes "Debug build from commit ${GITHUB_SHA::7}. Install by opening sky-tracker.apk on your phone." --target "$GITHUB_SHA"
