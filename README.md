@@ -10,6 +10,18 @@ In Automatic mode it tries adsb.lol, then airplanes.live, then OpenSky (anonymou
 
 Some sources don't allow requests straight from a web page, so they fail on GitHub Pages with "Failed to fetch". If that happens, run the phone proxy below.
 
+## Free relay (Cloudflare Worker, no server to run)
+
+adsb.lol, airplanes.live and OpenSky don't send the header browsers need, so a page on GitHub Pages can't read them directly. `worker.js` is a tiny relay that adds it. It runs on Cloudflare's free plan, so there's nothing to keep running.
+
+1. Sign in to the Cloudflare dashboard (a free account is enough).
+2. Go to Workers & Pages, create a Worker named `sky-relay`, and deploy the starter.
+3. Choose Edit code, replace everything with the contents of `worker.js`, and deploy again.
+4. In the sky tracker, open Settings, set Data source to My own URL, and enter
+   `https://sky-relay.YOUR-SUBDOMAIN.workers.dev/point/{lat}/{lon}/{r}`
+
+The relay only answers pages on francisreader.github.io (change `ALLOW` at the top if you host elsewhere).
+
 ## Phone proxy (Termux on Android)
 
 `skytracker.py` serves the page on http://localhost:8080 and fetches the aircraft data itself, so the browser never makes a cross-site request. Standard library only.
