@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06121f">
+<title>Sky tracker</title>
+<meta name="description" content="Point your phone camera at the sky to see which aircraft are in view, labelled with live ADS-B data.">
+<style>
+:root{--bg:#06121f;--ink:#eef4fb;--muted:#9fb3c8;--acc:#ffcc33;--sel:#3de0ff;--panel:rgba(6,18,31,.82);--line:rgba(255,255,255,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,Roboto,"Segoe UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+button,select,input{font:inherit;color:inherit}
+button{background:rgba(255,255,255,.12);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px}
+button:active{background:rgba(255,255,255,.25)}
+button.pri{background:var(--acc);color:#1a1300;border:0;font-weight:700}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:radial-gradient(circle at 50% 30%,#123a5e,#06121f)}
+#ov{position:fixed;inset:0;overflow:hidden}
+.mk{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}
+.mk .ring{position:absolute;left:-11px;top:-11px;width:22px;height:22px;border:2px solid var(--acc);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+.mk .stem{position:absolute;left:-1px;width:2px;background:var(--acc);opacity:.8}
+.mk .lab{position:absolute;transform:translateX(-50%);white-space:nowrap;background:rgba(0,0,0,.62);border:1px solid rgba(255,204,51,.7);border-radius:8px;padding:3px 8px;font-size:13px;line-height:1.25;pointer-events:auto;min-height:36px}
+.mk .lab b{font-size:15px;color:var(--acc)}
+.mk.sel .ring{border-color:var(--sel)}.mk.sel .stem{background:var(--sel)}.mk.sel .lab{border-color:var(--sel)}.mk.sel .lab b{color:var(--sel)}
+.mk.demo .ring{border-style:dashed}
+.mk.emg .ring,.mk.emg .lab{border-color:#ff4d4d}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;gap:8px;align-items:center;background:linear-gradient(rgba(0,0,0,.6),transparent)}
+#hud{flex:1;font-size:13px;color:var(--muted);line-height:1.3}
+#hud strong{color:var(--ink);font-size:15px}
+#cross{position:fixed;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:none;opacity:.5}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff}
+#cross:before{left:12px;top:0;width:2px;height:26px}#cross:after{top:12px;left:0;height:2px;width:26px}
+#radar{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);width:132px;height:132px;border-radius:50%;background:rgba(0,0,0,.45);border:1px solid var(--line);pointer-events:none}
+#msg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 152px);max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:14px;text-align:center}
+#msg:empty{display:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:70vh;overflow:auto;background:var(--panel);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:14px 16px calc(env(safe-area-inset-bottom) + 16px);transform:translateY(105%);transition:transform .2s}
+.sheet.open{transform:none}
+.sheet h2{margin:0 0 2px;font-size:24px;line-height:1.1}
+.sheet .sub{color:var(--muted);margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:8px 0 12px}
+.grid div span{display:block;font-size:12px;color:var(--muted)}
+.grid div{font-size:16px;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sheet label{display:block;margin:12px 0 4px;color:var(--muted);font-size:13px}
+.sheet input[type=range]{width:100%;height:32px}
+.sheet select{width:100%;min-height:44px;background:rgba(255,255,255,.1);border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.sheet select option{color:#000}
+.sheet input[type=text]{width:100%;min-height:44px;font-size:16px;background:rgba(255,255,255,.1);border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.chk{display:flex!important;gap:10px;align-items:center;color:var(--ink)!important;font-size:15px!important;min-height:40px}
+.chk input{width:22px;height:22px}
+a{color:var(--sel)}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:28px;gap:14px;background:radial-gradient(ellipse at 70% 15%,#1d5a8c 0%,#0b2b47 40%,#06121f 75%)}
+#start h1{font-size:44px;line-height:1.05;margin:0}
+#start p{margin:0;color:#c8d8e8;max-width:34em}
+#start svg{width:100%;max-width:420px;height:auto}
+#start small{color:var(--muted)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){.sheet{transition:none}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<div id="ov"></div>
+<div id="cross"></div>
+<canvas id="radar" width="264" height="264"></canvas>
+<div id="top">
+  <div id="hud"><strong id="hHead">–</strong> <span id="hPitch"></span><br><span id="hData">Waiting for location…</span></div>
+  <button id="bAlign" aria-label="Align compass">Align</button>
+  <button id="bSet" aria-label="Settings">⚙</button>
+</div>
+<div id="msg"></div>
+
+<section class="sheet" id="det" aria-live="polite">
+  <div class="row" style="justify-content:space-between;align-items:flex-start">
+    <div><h2 id="dCall"></h2><div class="sub" id="dSub"></div></div>
+    <button id="dClose" aria-label="Close details">✕</button>
+  </div>
+  <div class="grid" id="dGrid"></div>
+  <div class="row"><a id="dLink" href="#" target="_blank" rel="noopener">Open on the adsb.lol map</a></div>
+</section>
+
+<section class="sheet" id="set">
+  <div class="row" style="justify-content:space-between"><h2>Settings</h2><button id="sClose">Done</button></div>
+  <label for="sRad">Search radius: <span id="vRad"></span> nm</label>
+  <input type="range" id="sRad" min="5" max="60" step="5">
+  <label for="sFov">Camera field of view (long side): <span id="vFov"></span>°</label>
+  <input type="range" id="sFov" min="35" max="100" step="1">
+  <label>Compass correction: <span id="vHo"></span>°</label>
+  <div class="row"><button data-ho="-5">−5</button><button data-ho="-1">−1</button><button data-ho="1">+1</button><button data-ho="5">+5</button></div>
+  <label>Tilt correction: <span id="vPo"></span>°</label>
+  <div class="row"><button data-po="-1">−1</button><button data-po="1">+1</button><button id="sReset">Reset corrections</button></div>
+  <label for="sSrc">Data source</label>
+  <select id="sSrc"><option value="auto">Automatic (adsb.lol, then airplanes.live)</option><option value="lol">adsb.lol</option><option value="live">airplanes.live</option><option value="custom">My own URL</option></select>
+  <div id="cWrap" class="hide"><label for="sUrl">URL with {lat} {lon} {r}, returning readsb JSON with an "ac" or "aircraft" list</label><input type="text" id="sUrl" placeholder="https://example.com/v2/point/{lat}/{lon}/{r}" autocomplete="off" spellcheck="false"></div>
+  <label for="sSen">Orientation sensor</label>
+  <select id="sSen"><option value="auto">Automatic</option><option value="event">Device orientation events</option><option value="sensor">Absolute orientation sensor</option></select>
+  <label class="chk"><input type="checkbox" id="sGnd"> Show aircraft on the ground</label>
+  <label class="chk"><input type="checkbox" id="sDemo"> Show test markers due N, E, S and W</label>
+  <p style="color:var(--muted);font-size:13px">Test markers sit 10° above the horizon. Face north and the N marker should sit on the crosshair. Your location is rounded to about 1 km before it is sent to the data source.</p>
+</section>
+
+<div id="start">
+  <svg viewBox="0 0 420 150" aria-hidden="true">
+    <path d="M10 140 Q210 -20 410 140" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-dasharray="4 8"/>
+    <g transform="translate(250 52) rotate(18)"><path d="M-34 0 L30 -4 Q40 0 30 4 Z" fill="#eef4fb"/><path d="M-4 -2 L-16 -26 L-8 -26 L10 -2 Z M-4 2 L-16 26 L-8 26 L10 2 Z M-30 -1 L-38 -12 L-33 -12 L-24 -1 Z" fill="#eef4fb"/></g>
+    <circle cx="250" cy="52" r="34" fill="none" stroke="#ffcc33" stroke-width="3"/>
+    <line x1="250" y1="18" x2="250" y2="4" stroke="#ffcc33" stroke-width="2"/>
+    <rect x="200" y="-22" width="0" height="0"/>
+    <g font-family="system-ui,sans-serif"><rect x="292" y="2" width="118" height="40" rx="8" fill="#000" fill-opacity=".6" stroke="#ffcc33"/><text x="302" y="20" fill="#ffcc33" font-size="14" font-weight="700">DAL1234</text><text x="302" y="36" fill="#eef4fb" font-size="12">31,000 ft · 12 nm</text></g>
+  </svg>
+  <h1>Sky tracker</h1>
+  <p>Point your phone at the sky and every aircraft in view gets a label with its live ADS-B data. Tap a label for the full details.</p>
+  <p>It needs your camera, your location and the motion sensors. Use it outdoors, away from cars and metal, and move the phone in a figure 8 first so the compass settles.</p>
+  <button class="pri" id="bGo">Start</button>
+  <small id="sNote"></small>
+</div>
+
+<script>
+{
+const D2R=Math.PI/180,R2D=180/Math.PI,FT=0.3048,KT=0.514444;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- settings ----------
+const DEF={rad:25,fov:66,ho:0,po:0,src:'auto',url:'',sen:'auto',gnd:false,demo:false};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem('skytrk')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('skytrk',JSON.stringify(S))}catch(e){}};
+
+// ---------- geodesy ----------
+const WA=6378137,WE2=6.69437999014e-3;
+function ecef(lat,lon,h){const p=lat*D2R,l=lon*D2R,s=Math.sin(p),N=WA/Math.sqrt(1-WE2*s*s);
+  return[(N+h)*Math.cos(p)*Math.cos(l),(N+h)*Math.cos(p)*Math.sin(l),(N*(1-WE2)+h)*s]}
+function enu(o,t){const a=ecef(o.lat,o.lon,o.alt),b=ecef(t.lat,t.lon,t.alt),dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+  const p=o.lat*D2R,l=o.lon*D2R,sp=Math.sin(p),cp=Math.cos(p),sl=Math.sin(l),cl=Math.cos(l);
+  return[-sl*dx+cl*dy,-sp*cl*dx-sp*sl*dy+cp*dz,cp*cl*dx+cp*sl*dy+sp*dz]}
+function move(lat,lon,brg,m){const d=m/6371000,p=lat*D2R,b=brg*D2R,
+  p2=Math.asin(Math.sin(p)*Math.cos(d)+Math.cos(p)*Math.sin(d)*Math.cos(b)),
+  l2=lon*D2R+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(p),Math.cos(d)-Math.sin(p)*Math.sin(p2));
+  return[p2*R2D,l2*R2D]}
+
+// ---------- quaternions (x,y,z,w); q maps device frame -> earth frame (x east, y north, z up) ----------
+const qmul=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+const qax=(x,y,z,ang)=>{const h=ang/2,s=Math.sin(h);return[x*s,y*s,z*s,Math.cos(h)]};
+function qrot(q,v){const p=qmul(qmul(q,[v[0],v[1],v[2],0]),[-q[0],-q[1],-q[2],q[3]]);return[p[0],p[1],p[2]]}
+const qinv=q=>[-q[0],-q[1],-q[2],q[3]];
+function euler2q(a,b,g){return qmul(qmul(qax(0,0,1,a*D2R),qax(1,0,0,b*D2R)),qax(0,1,0,g*D2R))}
+function qnorm(q){const n=Math.hypot(...q)||1;return q.map(v=>v/n)}
+function qsmooth(prev,q,k){if(!prev)return q;let d=prev[0]*q[0]+prev[1]*q[1]+prev[2]*q[2]+prev[3]*q[3];if(d<0)q=q.map(v=>-v);
+  return qnorm(prev.map((v,i)=>v+(q[i]-v)*k))}
+
+// ---------- state ----------
+const st={me:null,q:null,qs:null,ac:new Map(),src:null,last:0,err:'',sel:null,align:0,proj:new Map(),orientSrc:'',lastOri:0};
+const msg=t=>{$('msg').textContent=t||''};
+
+// ---------- orientation ----------
+let sensor=null;
+function onOri(e,isAbs){
+  if(e.alpha==null)return;
+  let a=e.alpha;
+  if(typeof e.webkitCompassHeading==='number'){a=360-e.webkitCompassHeading;isAbs=true}
+  if(!isAbs&&e.absolute!==true)return;
+  st.q=euler2q(a,e.beta||0,e.gamma||0);st.lastOri=performance.now();
+}
+const absH=e=>{st.orientSrc='events';onOri(e,true)};
+const relH=e=>{if(st.orientSrc==='sensor')return;if(e.absolute===true||typeof e.webkitCompassHeading==='number'){st.orientSrc=st.orientSrc||'events';onOri(e,false)}};
+function startSensor(){
+  try{
+    sensor=new AbsoluteOrientationSensor({frequency:60,referenceFrame:'device'});
+    sensor.addEventListener('reading',()=>{st.orientSrc='sensor';st.q=Array.from(sensor.quaternion);st.lastOri=performance.now()});
+    sensor.addEventListener('error',ev=>{msg('Orientation sensor error: '+(ev.error&&ev.error.name||'unknown'));if(S.sen==='auto')startEvents()});
+    sensor.start();return true;
+  }catch(e){return false}
+}
+function startEvents(){
+  if('ondeviceorientationabsolute' in window)addEventListener('deviceorientationabsolute',absH);
+  addEventListener('deviceorientation',relH);
+}
+function stopOri(){removeEventListener('deviceorientationabsolute',absH);removeEventListener('deviceorientation',relH);try{sensor&&sensor.stop()}catch(e){}sensor=null;st.orientSrc='';st.q=null;st.qs=null}
+function startOri(){
+  stopOri();
+  if(S.sen==='sensor'){if(!('AbsoluteOrientationSensor' in window)||!startSensor())msg('This browser has no absolute orientation sensor. Switch the sensor setting back to Automatic.');return}
+  startEvents();
+  if(S.sen==='auto')setTimeout(()=>{if(!st.q&&'AbsoluteOrientationSensor' in window)startSensor()},1500);
+}
+
+// ---------- camera, location ----------
+async function startCam(){
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    $('cam').srcObject=s;await $('cam').play().catch(()=>{});
+  }catch(e){msg('Camera not available ('+e.name+'). Labels still work over a plain sky.')}
+}
+function startGeo(){
+  if(!navigator.geolocation){msg('This browser has no location access.');return}
+  navigator.geolocation.watchPosition(p=>{
+    const c=p.coords,first=!st.me;
+    st.me={lat:c.latitude,lon:c.longitude,alt:c.altitude??0,acc:c.accuracy};
+    if(first)fetchLoop();
+  },e=>msg('Location: '+e.message),{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+}
+
+// ---------- ADS-B data ----------
+const SRC={lol:{n:'adsb.lol',u:'https://api.adsb.lol/v2/point/{lat}/{lon}/{r}'},live:{n:'airplanes.live',u:'https://api.airplanes.live/v2/point/{lat}/{lon}/{r}'}};
+let srcIdx=0,timer=null;
+function srcList(){if(S.src==='custom')return S.url?[{n:'your URL',u:S.url}]:[];if(S.src==='auto')return[SRC.lol,SRC.live];return[SRC[S.src]]}
+async function fetchOnce(){
+  if(!st.me)return;
+  const list=srcList();if(!list.length){st.err='Add your own URL in settings';return}
+  const s=list[srcIdx%list.length];
+  const url=s.u.replace('{lat}',st.me.lat.toFixed(2)).replace('{lon}',st.me.lon.toFixed(2)).replace('{r}',String(S.rad|0));
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);
+  try{
+    const r=await fetch(url,{signal:ctl.signal,cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const j=await r.json(),now=Date.now(),list2=j.ac||j.aircraft||[],seen=new Set();
+    for(const a of list2){
+      if(a.lat==null||a.lon==null||!a.hex)continue;
+      const gnd=a.alt_baro==='ground';
+      const altFt=typeof a.alt_geom==='number'?a.alt_geom:typeof a.alt_baro==='number'?a.alt_baro:gnd?0:null;
+      if(altFt==null)continue;
+      const age=(a.seen_pos??a.seen??0)*1000;
+      if(age>60000)continue;
+      seen.add(a.hex);
+      st.ac.set(a.hex,{...a,gnd,altFt,t0:now-age});
+    }
+    for(const k of st.ac.keys())if(!seen.has(k))st.ac.delete(k);
+    st.src=s.n;st.last=now;st.err='';
+  }catch(e){
+    st.err='Could not reach '+s.n+' ('+(e.name==='AbortError'?'timed out':e.message||e.name)+')';
+    srcIdx++;
+  }finally{clearTimeout(to)}
+}
+async function fetchLoop(){clearTimeout(timer);await fetchOnce();timer=setTimeout(fetchLoop,5000)}
+
+// position now, with dead reckoning since the last report
+function posNow(a,now){
+  let lat=a.lat,lon=a.lon,alt=a.altFt*FT;
+  const dt=Math.min(30,Math.max(0,(now-a.t0)/1000));
+  if(!a.gnd&&typeof a.gs==='number'&&typeof a.track==='number'){[lat,lon]=move(lat,lon,a.track,a.gs*KT*dt)}
+  const vr=typeof a.geom_rate==='number'?a.geom_rate:a.baro_rate;
+  if(!a.gnd&&typeof vr==='number')alt+=vr*FT/60*dt;
+  return{lat,lon,alt};
+}
+function demoAc(){if(!S.demo||!st.me)return[];
+  return[['N',0],['E',90],['S',180],['W',270]].map(([n,b])=>{const d=20000,[lat,lon]=move(st.me.lat,st.me.lon,b,d);
+    return{hex:'demo'+n,flight:'TEST '+n,demo:true,lat,lon,altFt:(st.me.alt+d*Math.tan(10*D2R))/FT,gnd:false,t0:Date.now()}})}
+
+// ---------- projection ----------
+function screenAngle(){return((screen.orientation&&screen.orientation.angle)??window.orientation??0)*D2R}
+function camParams(){
+  const v=$('cam'),W=innerWidth,H=innerHeight;
+  let vw=v.videoWidth,vh=v.videoHeight;
+  if(!vw||!vh){vw=W;vh=H}
+  const sc=Math.max(W/vw,H/vh);            // object-fit: cover
+  const f=(Math.max(vw,vh)/2)/Math.tan(S.fov/2*D2R)*sc;
+  return{W,H,f};
+}
+// returns camera-frame vector [right, up, forward] for an ENU direction
+function toCam(v,q,ang){
+  const ho=S.ho*D2R,c=Math.cos(ho),s=Math.sin(ho);
+  const w=[v[0]*c-v[1]*s,v[0]*s+v[1]*c,v[2]];      // rotate about Up by compass correction
+  const d=qrot(qinv(q),w);
+  const ca=Math.cos(ang),sa=Math.sin(ang);
+  let x=d[0]*ca-d[1]*sa,y=d[0]*sa+d[1]*ca,z=-d[2];
+  const po=S.po*D2R,cp=Math.cos(po),sp=Math.sin(po);
+  return[x,y*cp+z*sp,z*cp-y*sp];
+}
+function camDir(q,ang){ // where the camera points: heading, elevation
+  const ho=S.ho*D2R,po=S.po*D2R,ca=Math.cos(ang),sa=Math.sin(ang);
+  // forward in camera frame after pitch correction is [0,0,1]; undo pitch, screen rotation, device, heading
+  const y=-Math.sin(po),z=Math.cos(po);
+  const dev=[ y*sa, y*ca, -z];
+  const w=qrot(q,dev);
+  const c=Math.cos(-ho),s=Math.sin(-ho);
+  const e=[w[0]*c-w[1]*s,w[0]*s+w[1]*c,w[2]];
+  return{hdg:(Math.atan2(e[0],e[1])*R2D+360)%360,el:Math.asin(Math.max(-1,Math.min(1,e[2])))*R2D};
+}
+
+// ---------- rendering ----------
+const ov=$('ov'),els=new Map();
+function el(hex){
+  let m=els.get(hex);if(m)return m;
+  m=document.createElement('div');m.className='mk';
+  m.innerHTML='<div class="ring"></div><div class="stem"></div><div class="lab"></div>';
+  m.querySelector('.lab').addEventListener('click',ev=>{ev.stopPropagation();pick(hex)});
+  ov.appendChild(m);els.set(hex,m);return m;
+}
+const fmt=(n,d=0)=>n==null||Number.isNaN(n)?'–':Number(n).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
+const callsign=a=>(a.flight||'').trim()||a.r||a.hex.toUpperCase();
+function geom(a,now){const p=posNow(a,now),v=enu(st.me,p),hz=Math.hypot(v[0],v[1]),rng=Math.hypot(hz,v[2]);
+  return{p,v:[v[0]/rng,v[1]/rng,v[2]/rng],gnd:hz,rng,brg:(Math.atan2(v[0],v[1])*R2D+360)%360,el:Math.atan2(v[2],hz)*R2D}}
+const cards='N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW'.split(' ');
+
+function frame(){
+  requestAnimationFrame(frame);
+  const now=Date.now();
+  if(st.q)st.qs=qsmooth(st.qs,st.q,.25);
+  const q=st.qs,ang=screenAngle(),{W,H,f}=camParams();
+  if(q){const d=camDir(q,ang);$('hHead').textContent=Math.round(d.hdg)+'° '+cards[Math.round(d.hdg/22.5)%16];$('hPitch').textContent=(d.el>=0?'↑':'↓')+Math.abs(Math.round(d.el))+'°'}
+  else $('hHead').textContent=st.lastOri?'–':'No compass yet';
+  const n=st.ac.size,age=st.last?Math.round((now-st.last)/1000):null;
+  $('hData').textContent=!st.me?'Waiting for location…':st.err?st.err:st.last?`${n} aircraft within ${S.rad} nm · ${st.src} · ${age}s ago`+(st.me.acc>200?` · GPS ±${Math.round(st.me.acc)} m`:''):'Loading aircraft…';
+  const all=st.me?[...st.ac.values(),...demoAc()]:[];
+  const live=new Set(),placed=[];st.proj.clear();
+  const items=all.filter(a=>S.gnd||!a.gnd).map(a=>({a,g:geom(a,now)})).sort((x,y)=>x.g.rng-y.g.rng);
+  if(st.sel)updDet(items.find(i=>i.a.hex===st.sel));
+  drawRadar(items,q,ang);
+  if(!q){for(const [k,m] of els)m.style.display='none';return}
+  for(const {a,g} of items){
+    const c=toCam(g.v,q,ang);
+    if(c[2]<.08)continue;
+    const x=W/2+f*c[0]/c[2],y=H/2-f*c[1]/c[2];
+    if(x<-80||x>W+80||y<-80||y>H+80)continue;
+    live.add(a.hex);st.proj.set(a.hex,[x,y]);
+    const m=el(a.hex),lab=m.querySelector('.lab');
+    const txt=`<b>${esc(callsign(a))}</b>${a.t?' '+esc(a.t):''}<br>${a.gnd?'ground':fmt(Math.round(a.altFt/100)*100)+' ft'} · ${fmt(g.rng/1852,1)} nm`;
+    if(lab._t!==txt){lab.innerHTML=txt;lab._t=txt}
+    // stack labels to avoid overlap
+    const lw=Math.max(90,lab.offsetWidth||110),lh=(lab.offsetHeight||40)+4;let off=26;
+    for(let i=0;i<4;i++){const top=y-off-lh;if(!placed.some(r=>Math.abs(r.x-x)<(r.w+lw)/2&&top<r.b&&top+lh>r.t))break;off+=lh}
+    placed.push({x,w:lw,t:y-off-lh,b:y-off});
+    lab.style.top=(-off-lh+4)+'px';const stem=m.querySelector('.stem');stem.style.top=(-off)+'px';stem.style.height=(off-11)+'px';
+    m.style.transform=`translate(${x}px,${y}px)`;m.style.display='';
+    m.classList.toggle('sel',st.sel===a.hex);m.classList.toggle('demo',!!a.demo);m.classList.toggle('emg',['7500','7600','7700'].includes(a.squawk)||(a.emergency&&a.emergency!=='none'));
+  }
+  for(const [k,m] of els){if(!live.has(k)){if(!all.some(a=>a.hex===k)){m.remove();els.delete(k)}else m.style.display='none'}}
+}
+
+const rc=$('radar'),rx=rc.getContext('2d');
+function drawRadar(items,q,ang){
+  const s=264,c=s/2,R=c-10;rx.clearRect(0,0,s,s);
+  let hd=0;if(q)hd=camDir(q,ang).hdg*D2R;
+  rx.strokeStyle='rgba(255,255,255,.25)';rx.lineWidth=2;
+  for(const r of[R,R/2]){rx.beginPath();rx.arc(c,c,r,0,7);rx.stroke()}
+  if(q){const hf=(S.fov/2)*D2R*(innerWidth<innerHeight?innerWidth/innerHeight:1);
+    rx.fillStyle='rgba(255,204,51,.15)';rx.beginPath();rx.moveTo(c,c);rx.arc(c,c,R,-Math.PI/2-hf,-Math.PI/2+hf);rx.closePath();rx.fill();
+    const na=-hd-Math.PI/2;rx.fillStyle='#fff';rx.font='bold 22px system-ui';rx.textAlign='center';rx.textBaseline='middle';rx.fillText('N',c+Math.cos(na)*(R-14),c+Math.sin(na)*(R-14))}
+  const max=S.rad*1852;
+  for(const {a,g} of items){const d=Math.min(1,g.gnd/max)*R,b=g.brg*D2R-hd-Math.PI/2;
+    rx.fillStyle=a.hex===st.sel?'#3de0ff':a.demo?'#9fb3c8':'#ffcc33';rx.beginPath();rx.arc(c+Math.cos(b)*d,c+Math.sin(b)*d,6,0,7);rx.fill()}
+  rx.fillStyle='#fff';rx.beginPath();rx.arc(c,c,4,0,7);rx.fill();
+}
+
+// ---------- details ----------
+function pick(hex){
+  if(st.align===1){st.alignHex=hex;st.align=2;msg('Now tap where that aircraft really is in the picture.');return}
+  st.sel=hex;$('set').classList.remove('open');$('det').classList.add('open');
+  $('dLink').href='https://globe.adsb.lol/?icao='+encodeURIComponent(hex.replace('~',''));
+}
+function updDet(it){
+  if(!it){$('dSub').textContent='Out of range or no recent position';return}
+  const {a,g}=it,vr=typeof a.baro_rate==='number'?a.baro_rate:a.geom_rate;
+  $('dCall').textContent=callsign(a);
+  $('dSub').textContent=[a.t,a.desc,a.r,a.ownOp].filter(Boolean).join(' · ')||'Type not in database';
+  const F=[
+    ['ICAO hex',a.hex.toUpperCase()],['Squawk',a.squawk||'–'],
+    ['Altitude (baro)',a.gnd?'Ground':typeof a.alt_baro==='number'?fmt(a.alt_baro)+' ft':'–'],['Altitude (GPS)',typeof a.alt_geom==='number'?fmt(a.alt_geom)+' ft':'–'],
+    ['Ground speed',typeof a.gs==='number'?fmt(a.gs)+' kt':'–'],['Track',typeof a.track==='number'?fmt(a.track)+'°':'–'],
+    ['Vertical rate',typeof vr==='number'?(vr>0?'+':'')+fmt(vr)+' ft/min':'–'],['Distance',fmt(g.rng/1852,1)+' nm ('+fmt(g.gnd/1852,1)+' nm ground)'],
+    ['Bearing from you',fmt(g.brg)+'° '+cards[Math.round(g.brg/22.5)%16]],['Elevation',fmt(g.el,1)+'°'],
+    ['Category',a.category||'–'],['Last position',a.demo?'test marker':fmt((Date.now()-a.t0)/1000)+' s ago'],
+  ];
+  if(a.emergency&&a.emergency!=='none')F.unshift(['Emergency',a.emergency]);
+  const h=F.map(([k,v])=>`<div><span>${esc(k)}</span>${esc(v)}</div>`).join('');
+  if($('dGrid')._h!==h){$('dGrid').innerHTML=h;$('dGrid')._h=h}
+}
+$('dClose').onclick=()=>{st.sel=null;$('det').classList.remove('open')};
+
+// ---------- alignment ----------
+$('bAlign').onclick=()=>{
+  if(st.align){st.align=0;msg('');return}
+  st.align=1;$('det').classList.remove('open');$('set').classList.remove('open');
+  msg('Align: tap the label of a plane you can see. Tap Align again to cancel.');
+};
+ov.addEventListener('click',ev=>{
+  if(st.align!==2)return;
+  const p=st.proj.get(st.alignHex);
+  if(!p){msg('That plane went out of view. Tap a label to try again.');st.align=1;return}
+  const {f}=camParams(),dx=p[0]-ev.clientX,dy=p[1]-ev.clientY;
+  S.ho+=Math.atan(dx/f)*R2D;S.po+=Math.atan(dy/f)*R2D;
+  S.ho=Math.round(S.ho*10)/10;S.po=Math.round(S.po*10)/10;save();syncSet();
+  st.align=0;msg('Aligned. Compass correction '+S.ho+'°, tilt '+S.po+'°.');setTimeout(()=>msg(''),4000);
+});
+
+// ---------- settings UI ----------
+function syncSet(){
+  $('sRad').value=S.rad;$('vRad').textContent=S.rad;$('sFov').value=S.fov;$('vFov').textContent=S.fov;
+  $('vHo').textContent=(S.ho>0?'+':'')+S.ho;$('vPo').textContent=(S.po>0?'+':'')+S.po;
+  $('sSrc').value=S.src;$('sUrl').value=S.url;$('cWrap').classList.toggle('hide',S.src!=='custom');
+  $('sSen').value=S.sen;$('sGnd').checked=S.gnd;$('sDemo').checked=S.demo;
+}
+$('bSet').onclick=()=>{$('det').classList.remove('open');$('set').classList.toggle('open')};
+$('sClose').onclick=()=>$('set').classList.remove('open');
+$('sRad').oninput=e=>{S.rad=+e.target.value;save();syncSet()};
+$('sRad').onchange=()=>{st.ac.clear();fetchLoop()};
+$('sFov').oninput=e=>{S.fov=+e.target.value;save();syncSet()};
+document.querySelectorAll('[data-ho]').forEach(b=>b.onclick=()=>{S.ho=Math.round((S.ho+ +b.dataset.ho)*10)/10;save();syncSet()});
+document.querySelectorAll('[data-po]').forEach(b=>b.onclick=()=>{S.po=Math.round((S.po+ +b.dataset.po)*10)/10;save();syncSet()});
+$('sReset').onclick=()=>{S.ho=0;S.po=0;save();syncSet()};
+$('sSrc').onchange=e=>{S.src=e.target.value;srcIdx=0;save();syncSet();st.ac.clear();fetchLoop()};
+$('sUrl').onchange=e=>{S.url=e.target.value.trim();save();st.ac.clear();fetchLoop()};
+$('sSen').onchange=e=>{S.sen=e.target.value;save();startOri()};
+$('sGnd').onchange=e=>{S.gnd=e.target.checked;save()};
+$('sDemo').onchange=e=>{S.demo=e.target.checked;save()};
+syncSet();
+
+// ---------- start ----------
+if(!window.isSecureContext)$('sNote').textContent='This page is not on HTTPS, so the camera, location and compass will be blocked. Open it from an https:// address or from localhost.';
+$('bGo').onclick=async()=>{
+  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+  $('start').classList.add('hide');
+  try{await document.documentElement.requestFullscreen?.({navigationUI:'hide'});await screen.orientation?.lock?.('portrait')}catch(e){}
+  try{await navigator.wakeLock?.request('screen')}catch(e){}
+  startOri();startGeo();startCam();
+  setTimeout(()=>{if(!st.q)msg('No compass reading yet. Check that motion sensors are allowed for this site in Chrome site settings.')},4000);
+  requestAnimationFrame(frame);
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('start').classList.contains('hide'))return;if(document.visibilityState==='visible'){try{navigator.wakeLock?.request('screen')}catch(e){}}});
+
+// exposed for testing only
+window.__sky={enu,move,euler2q,toCam,camDir,posNow,S,qrot};
+}
+</script>
+</body>
+</html>
