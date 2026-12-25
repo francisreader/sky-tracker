@@ -81,7 +81,7 @@ a{color:var(--sel)}
 </section>
 
 <section class="sheet" id="set">
-  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.3</small></h2><button id="sClose">Done</button></div>
+  <div class="row" style="justify-content:space-between"><h2>Settings <small style="font-size:13px;color:var(--muted);font-weight:400">v1.4</small></h2><button id="sClose">Done</button></div>
   <label for="sRad">Search radius: <span id="vRad"></span> nm</label>
   <input type="range" id="sRad" min="5" max="60" step="5">
   <label for="sFov">Camera field of view (long side): <span id="vFov"></span>°</label>
@@ -95,6 +95,9 @@ a{color:var(--sel)}
   <div id="cWrap" class="hide"><label for="sUrl">URL with {lat} {lon} {r}, returning readsb JSON with an "ac" or "aircraft" list</label><input type="text" id="sUrl" placeholder="https://sky-relay.NAME.workers.dev/point/{lat}/{lon}/{r}" autocomplete="off" spellcheck="false"></div>
   <label for="sSen">Orientation sensor</label>
   <select id="sSen"><option value="auto">Automatic</option><option value="event">Device orientation events</option><option value="sensor">Absolute orientation sensor</option></select>
+  <label>Data check</label>
+  <button id="sTest">Test each data source</button>
+  <div id="sDiag" style="margin-top:8px;font-size:14px"></div>
   <label class="chk"><input type="checkbox" id="sGnd"> Show aircraft on the ground</label>
   <label class="chk"><input type="checkbox" id="sDemo"> Show test markers due N, E, S and W</label>
   <p style="color:var(--muted);font-size:13px">Test markers sit 10° above the horizon. Face north and the N marker should sit on the crosshair. Your location is rounded to about 1 km before it is sent to the data source.</p>
@@ -113,7 +116,7 @@ a{color:var(--sel)}
   <p>Point your phone at the sky and every aircraft in view gets a label with its live ADS-B data. Tap a label for the full details.</p>
   <p>It needs your camera, your location and the motion sensors. Use it outdoors, away from cars and metal, and move the phone in a figure 8 first so the compass settles.</p>
   <button class="pri" id="bGo">Start</button>
-  <small>Version 1.3</small>
+  <small>Version 1.4</small>
   <small id="sNote"></small>
 </div>
 
@@ -152,7 +155,7 @@ function qsmooth(prev,q,k){if(!prev)return q;let d=prev[0]*q[0]+prev[1]*q[1]+pre
   return qnorm(prev.map((v,i)=>v+(q[i]-v)*k))}
 
 // ---------- state ----------
-const st={me:null,q:null,qs:null,ac:new Map(),src:null,last:0,err:'',sel:null,align:0,proj:new Map(),orientSrc:'',lastOri:0};
+const st={diag:{},me:null,q:null,qs:null,ac:new Map(),src:null,last:0,err:'',sel:null,align:0,proj:new Map(),orientSrc:'',lastOri:0};
 const msg=t=>{$('msg').textContent=t||''};
 
 // ---------- orientation ----------
@@ -218,18 +221,21 @@ function fromSky(j){ // OpenSky state vectors -> readsb-style records
     gs:v[9]==null?undefined:v[9]/KT,track:v[10]??undefined,baro_rate:v[11]==null?undefined:v[11]/FT*60,
     squawk:v[14]||undefined,seen_pos:v[3]?Math.max(0,(j.time||Date.now()/1000)-v[3]):0,ownOp:v[2]}));
 }
+function srcUrl(s){
+  const lat=st.me.lat,lon=st.me.lon,dLa=S.rad/60,dLo=S.rad/60/Math.max(.2,Math.cos(lat*D2R)),f2=n=>n.toFixed(2);
+  return s.u.replace('{lat}',f2(lat)).replace('{lon}',f2(lon)).replace('{r}',String(S.rad|0))
+    .replace('{la0}',f2(lat-dLa)).replace('{la1}',f2(lat+dLa)).replace('{lo0}',f2(lon-dLo)).replace('{lo1}',f2(lon+dLo));
+}
 async function fetchOnce(){
   if(!st.me)return;
   const list=srcList();if(!list.length){st.err='Add your own URL in settings';return}
   const s=list[srcIdx%list.length];
-  const lat=st.me.lat,lon=st.me.lon,dLa=S.rad/60,dLo=S.rad/60/Math.max(.2,Math.cos(lat*D2R));
-  const f2=n=>n.toFixed(2);
-  const url=s.u.replace('{lat}',f2(lat)).replace('{lon}',f2(lon)).replace('{r}',String(S.rad|0))
-    .replace('{la0}',f2(lat-dLa)).replace('{la1}',f2(lat+dLa)).replace('{lo0}',f2(lon-dLo)).replace('{lo1}',f2(lon+dLo));
+  const url=srcUrl(s);
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);
   try{
     const r=await fetch(url,{signal:ctl.signal,cache:'no-store'});
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok){const e=new Error('HTTP '+r.status);e.http=r.status;e.retry=r.headers.get('X-Rate-Limit-Retry-After-Seconds');throw e}
+    st.diag[s.n]='OK '+r.status;
     const j=await r.json(),now=Date.now(),list2=s.sky?fromSky(j):(j.ac||j.aircraft||[]),seen=new Set();
     for(const a of list2){
       if(a.lat==null||a.lon==null||!a.hex)continue;
@@ -245,10 +251,31 @@ async function fetchOnce(){
     st.src=s.n;st.last=now;st.err='';fails=0;st.sky=!!s.sky;
   }catch(e){
     fails++;srcIdx++;
-    st.err=fails>=list.length?'No data source answered. These services block requests from web pages, so set up the free relay in the README and put its URL in Settings.':'Could not reach '+s.n+' ('+(e.name==='AbortError'?'timed out':e.message||e.name)+'), trying the next one';
+    st.diag[s.n]=describe(e);
+    st.err=fails>=list.length?'No data: '+list.map(x=>x.n+' '+(st.diag[x.n]||'?')).join(' · '):'Could not reach '+s.n+' ('+st.diag[s.n]+'), trying the next one';
   }finally{clearTimeout(to)}
 }
-async function fetchLoop(){clearTimeout(timer);await fetchOnce();timer=setTimeout(fetchLoop,fails&&fails<srcList().length?300:st.sky?15000:5000)}
+async function fetchLoop(){clearTimeout(timer);await fetchOnce();const n=srcList().length;timer=setTimeout(fetchLoop,fails?(fails%n?500:30000):st.sky?15000:5000)}
+function describe(e){
+  if(e.name==='AbortError')return'timed out';
+  if(e.http)return'HTTP '+e.http+(e.http===429?' (out of credits'+(e.retry?', retry in '+e.retry+' s':'')+')':'');
+  if(e instanceof SyntaxError)return'bad JSON';
+  return'blocked or unreachable ('+(e.message||e.name)+')';
+}
+async function probe(s){ // full check of one source: normal request, then a no-cors request to tell CORS from network
+  const url=srcUrl(s),t0=performance.now();
+  try{const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(9000)});
+    const ms=Math.round(performance.now()-t0);let n='';
+    if(r.ok){try{const j=await r.json();n=', '+(s.sky?(j.states||[]).length:(j.ac||j.aircraft||[]).length)+' aircraft'}catch(e){n=', not JSON'}}
+    const rem=r.headers.get('X-Rate-Limit-Remaining');
+    return(r.ok?'Works':'HTTP '+r.status)+n+', '+ms+' ms'+(rem?', '+rem+' credits left':'');
+  }catch(e){
+    if(e.name==='TimeoutError'||e.name==='AbortError')return'Timed out after 9 s';
+    try{await fetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(9000)});
+      return'CORS block: the server answered, but it does not allow web pages to read it';
+    }catch(e2){return'Network failure: no answer at all ('+(e2.message||e2.name)+')'}
+  }
+}
 
 // position now, with dead reckoning since the last report
 function posNow(a,now){
@@ -420,6 +447,13 @@ $('sUrl').onchange=e=>{S.url=e.target.value.trim();save();st.ac.clear();fetchLoo
 $('sSen').onchange=e=>{S.sen=e.target.value;save();startOri()};
 $('sGnd').onchange=e=>{S.gnd=e.target.checked;save()};
 $('sDemo').onchange=e=>{S.demo=e.target.checked;save()};
+$('sTest').onclick=async()=>{
+  const out=$('sDiag');
+  if(!st.me){out.textContent='Waiting for your location first.';return}
+  const all=[SRC.lol,SRC.live,SRC.sky].concat(onProxy?[SRC.proxy]:[]).concat(S.url?[{n:'My own URL',u:S.url}]:[]);
+  out.innerHTML=all.map((x,i)=>`<div id="dg${i}"><b>${esc(x.n)}</b>: testing…</div>`).join('');
+  for(const [i,x] of all.entries()){const r=await probe(x);$('dg'+i).innerHTML=`<b>${esc(x.n)}</b>: ${esc(r)}`}
+};
 syncSet();
 
 // ---------- start ----------
